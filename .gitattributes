@@ -1,0 +1,10 @@
+# Normalize line endings: LF in the repo, checked out native on each platform.
+* text=auto eol=lf
+
+# Binary assets — never touch line endings.
+*.png binary
+*.ico binary
+*.icns binary
+*.mp3 binary
+*.wav binary
+*.svg binary

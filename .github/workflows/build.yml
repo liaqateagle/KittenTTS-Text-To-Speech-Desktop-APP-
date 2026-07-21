@@ -1,0 +1,107 @@
+name: build
+
+# Phase 7 packaging pipeline (plan.md §8). Builds the full desktop app on each target OS:
+#   1. freeze the Python sidecar with PyInstaller (sidecar/build.py)
+#   2. `tauri build`, which bundles that frozen sidecar in via bundle.resources and produces the
+#      platform installer(s)
+#
+# No code-signing or notarization here (deliberately out of scope for now — the macOS artifacts
+# are unsigned and will need Gatekeeper approval to run). Auto-update is not wired either.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# Needed for the release step to create/update a GitHub Release with the built installers.
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+          - os: macos-14 # Apple Silicon (arm64)
+            triple: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    name: package (${{ matrix.os }})
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Set up uv (Python)
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install sidecar dependencies
+        working-directory: sidecar
+        run: uv sync --extra dev
+
+      # Guard against schema.py / schema-types.ts drift: regenerate and fail if the committed
+      # TypeScript is stale (the pydantic models are the single source of truth — plan.md §5).
+      - name: Verify generated TS types are up to date
+        working-directory: sidecar
+        shell: bash
+        run: |
+          uv run python export_types.py
+          if ! git diff --quiet -- ../src/lib/schema-types.ts; then
+            echo "::error::src/lib/schema-types.ts is out of date — run 'uv run python export_types.py' in sidecar/ and commit."
+            git diff -- ../src/lib/schema-types.ts
+            exit 1
+          fi
+
+      - name: Freeze the sidecar (PyInstaller)
+        working-directory: sidecar
+        run: uv run python build.py --clean
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build the app (tauri build)
+        run: npm run tauri build
+
+      - name: Upload installers (build artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kittentts-${{ matrix.triple }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/dmg/*.dmg
+
+      # On a v* tag, publish (or append to) a GitHub Release with this OS's installers so users
+      # get a plain download. Each matrix job uploads its own files to the same release.
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          fail_on_unmatched_files: false
+          files: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/dmg/*.dmg

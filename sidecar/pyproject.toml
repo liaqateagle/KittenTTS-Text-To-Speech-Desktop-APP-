@@ -1,0 +1,44 @@
+[project]
+name = "kitten-sidecar"
+version = "0.1.0"
+description = "Python sidecar exposing KittenTTS 0.8 synthesis over authenticated loopback HTTP"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "kittentts",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "soundfile>=0.12",
+    "numpy>=1.26",
+    "huggingface-hub>=0.26",
+    "pydantic>=2.9",
+    "requests>=2.32",
+    # misaki's English G2P calls spacy.load("en_core_web_sm"). In dev, misaki silently
+    # pip-installs it on first use; a frozen/offline sidecar can't, so it must be an explicit,
+    # reproducible dependency that `uv sync` installs and PyInstaller (build.py) can collect.
+    "en-core-web-sm",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "pyinstaller>=6.11",
+]
+
+[tool.uv.sources]
+kittentts = { url = "https://github.com/KittenML/KittenTTS/releases/download/0.8.1/kittentts-0.8.1-py3-none-any.whl" }
+# spaCy publishes its models only as GitHub release wheels, not on PyPI — pin the exact one
+# misaki expects so installs are reproducible and offline-freezable.
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kitten_sidecar"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
